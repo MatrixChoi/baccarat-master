@@ -1,0 +1,1449 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>百家乐策略大师 - 终极全功能版</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { background-color: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+        .bead-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+        .bead { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: bold; border: 1px solid rgba(255,255,255,0.2); }
+        .bead.banker { background-color: #ef4444; color: white; border-color: #b91c1c; }
+        .bead.player { background-color: #3b82f6; color: white; border-color: #1d4ed8; }
+        .bead.tie { background-color: #22c55e; color: white; border-color: #15803d; }
+        .pulse-suggestion { animation: pulse-border 2s infinite; }
+        
+        .dragon-alert { animation: dragon-pulse 1.5s infinite; background: linear-gradient(135deg, #7f1d1d, #ef4444); border: 2px solid #fca5a5; transform: scale(1.02); box-shadow: 0 0 15px rgba(239, 68, 68, 0.5); }
+        .panda-alert { animation: panda-pulse 1.5s infinite; background: linear-gradient(135deg, #1e3a8a, #3b82f6); border: 2px solid #93c5fd; transform: scale(1.02); box-shadow: 0 0 15px rgba(59, 130, 246, 0.5); }
+        
+        /* AI Panel Styles */
+        .ai-active { background: linear-gradient(135deg, #312e81, #1e1b4b); border: 1px solid #6366f1; position: relative; overflow: hidden; }
+        .ai-active::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: linear-gradient(90deg, transparent, #818cf8, transparent); animation: scan 2s linear infinite; }
+        @keyframes scan { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+
+        .mode-attack { background: linear-gradient(90deg, #b91c1c, #991b1b); border-left: 4px solid #f87171; }
+        .mode-neutral { background: linear-gradient(90deg, #374151, #1f2937); border-left: 4px solid #9ca3af; }
+        .mode-retrench { background: linear-gradient(90deg, #065f46, #047857); border-left: 4px solid #34d399; }
+
+        .card-btn { transition: all 0.1s; }
+        .card-btn:active { transform: scale(0.95); }
+        
+        @keyframes pulse-border {
+            0% { box-shadow: 0 0 0 0 rgba(234, 179, 8, 0.4); }
+            70% { box-shadow: 0 0 0 6px rgba(234, 179, 8, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(234, 179, 8, 0); }
+        }
+        @keyframes dragon-pulse {
+            0% { transform: scale(1.02); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7); }
+            50% { transform: scale(1.05); box-shadow: 0 0 20px 10px rgba(220, 38, 38, 0); }
+            100% { transform: scale(1.02); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
+        }
+        @keyframes panda-pulse {
+            0% { transform: scale(1.02); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.7); }
+            50% { transform: scale(1.05); box-shadow: 0 0 20px 10px rgba(37, 99, 235, 0); }
+            100% { transform: scale(1.02); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useMemo } = React;
+
+        // --- 核心逻辑工具 ---
+        const generateShoe = () => {
+            const suits = ['h', 'd', 'c', 's'];
+            const ranks = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0, 0]; 
+            let deck = [];
+            for (let i = 0; i < 8; i++) {
+                for (let s of suits) {
+                    for (let r of ranks) { deck.push(r); }
+                }
+            }
+            for (let i = deck.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [deck[i], deck[j]] = [deck[j], deck[i]];
+            }
+            return deck;
+        };
+
+        const calculateHandValue = (cards) => cards.reduce((sum, card) => sum + card, 0) % 10;
+
+        const playHand = (deck) => {
+            if (deck.length < 6) return null;
+            let usedCards = [];
+            const draw = () => {
+                const c = deck.pop();
+                usedCards.push(c);
+                return c;
+            }
+            const pHand = [draw(), draw()];
+            const bHand = [draw(), draw()];
+            let pVal = calculateHandValue(pHand);
+            let bVal = calculateHandValue(bHand);
+            let result = '';
+
+            if (pVal < 8 && bVal < 8) {
+                if (pVal <= 5) {
+                    const pThird = draw();
+                    pHand.push(pThird);
+                    pVal = calculateHandValue(pHand);
+                    let bankerDraws = false;
+                    if (bVal <= 2) bankerDraws = true;
+                    else if (bVal === 3 && pThird !== 8) bankerDraws = true;
+                    else if (bVal === 4 && [2,3,4,5,6,7].includes(pThird)) bankerDraws = true;
+                    else if (bVal === 5 && [4,5,6,7].includes(pThird)) bankerDraws = true;
+                    else if (bVal === 6 && [6,7].includes(pThird)) bankerDraws = true;
+                    if (bankerDraws) {
+                        bHand.push(draw());
+                        bVal = calculateHandValue(bHand);
+                    }
+                } else if (bVal <= 5) {
+                    bHand.push(draw());
+                    bVal = calculateHandValue(bHand);
+                }
+            }
+            if (pVal > bVal) result = 'Player';
+            else if (bVal > pVal) result = 'Banker';
+            else result = 'Tie';
+            const isDragon7 = (result === 'Banker' && bVal === 7 && bHand.length === 3);
+            const isPanda8 = (result === 'Player' && pVal === 8 && pHand.length === 3); 
+            return { result, pVal, bVal, usedCards, isDragon7, isPanda8 };
+        };
+
+        const calculateCardCountValues = (card) => {
+            let d7 = 0;
+            let p8 = 0;
+            if (card === 8 || card === 9) d7 = 2;
+            else if (card >= 4 && card <= 7) d7 = -1;
+            if (card >= 3 && card <= 7) p8 = -1; 
+            else if (card === 8) p8 = 2; 
+            else p8 = 0;
+            return { d7, p8 };
+        };
+
+        // --- 策略引擎 ---
+        const Strategies = {
+            WAIT_FOR_2: (history) => {
+                if (history.length < 2) return null;
+                const last = history[history.length - 1];
+                const secondLast = history[history.length - 2];
+                if (last.result === 'Tie' || secondLast.result === 'Tie') return null;
+                if (last.result === secondLast.result) return last.result; 
+                return null;
+            },
+            TREND_FOLLOWER: (history) => {
+                if (history.length === 0) return 'Banker';
+                const last = history[history.length - 1];
+                if (last.result === 'Tie') return null;
+                return last.result;
+            },
+            CHOP_HUNTER: (history) => {
+                if (history.length === 0) return null;
+                const last = history[history.length - 1];
+                if (last.result === 'Tie') return null;
+                return last.result === 'Banker' ? 'Player' : 'Banker';
+            },
+            SPOT_DOT_CHAOS: (history) => {
+                if (history.length < 1) return null;
+                let firstResult = null;
+                for (let i = 0; i < history.length; i++) {
+                    if (history[i].result !== 'Tie') {
+                        firstResult = history[i].result;
+                        break;
+                    }
+                }
+                if (!firstResult) return null; 
+                const lastIndex = history.length - 1;
+                const lastResult = history[lastIndex].result;
+                if (lastResult === 'Tie') return null; 
+                let expectedModelResult;
+                const isEvenIndex = lastIndex % 2 === 0;
+                if (firstResult === 'Banker') expectedModelResult = isEvenIndex ? 'Banker' : 'Player';
+                else expectedModelResult = isEvenIndex ? 'Player' : 'Banker';
+                if (lastResult !== expectedModelResult) return lastResult; 
+                return null; 
+            },
+            C2B4_STRATEGY: (history) => {
+                let state = { phase: 'WAIT', trigger: [], betStep: 0 };
+                const getResultType = (res) => res === 'Tie' ? null : res;
+                const getOpposite = (res) => res === 'Banker' ? 'Player' : 'Banker';
+                for (let i = 0; i < history.length; i++) {
+                    const res = getResultType(history[i].result);
+                    if (!res) continue;
+                    if (state.phase === 'WAIT') {
+                        state.trigger.push(res);
+                        if (state.trigger.length === 2) {
+                            state.phase = 'BET';
+                            state.betStep = 0;
+                        }
+                    } else if (state.phase === 'BET') {
+                        const t1 = state.trigger[0];
+                        const t2 = state.trigger[1];
+                        const lastHand = getResultType(history[i-1].result); 
+                        let effectiveLast = lastHand;
+                        if (!effectiveLast) {
+                             for(let k=i-1; k>=0; k--) {
+                                 if (history[k].result !== 'Tie') {
+                                     effectiveLast = history[k].result;
+                                     break;
+                                 }
+                             }
+                        }
+                        let prediction;
+                        if (t1 === t2) prediction = effectiveLast; 
+                        else {
+                            if (state.betStep === 0 || state.betStep === 1) prediction = getOpposite(effectiveLast); 
+                            else prediction = effectiveLast; 
+                        }
+                        if (res === prediction) {
+                            state.phase = 'WAIT';
+                            state.trigger = [];
+                            state.betStep = 0;
+                        } else {
+                            state.betStep++;
+                            if (state.betStep >= 4) {
+                                state.phase = 'WAIT';
+                                state.trigger = [];
+                                state.betStep = 0;
+                            }
+                        }
+                    }
+                }
+                if (state.phase === 'WAIT') return null;
+                const t1 = state.trigger[0];
+                const t2 = state.trigger[1];
+                let lastRealResult = null;
+                for (let k = history.length - 1; k >= 0; k--) {
+                    if (history[k].result !== 'Tie') {
+                        lastRealResult = history[k].result;
+                        break;
+                    }
+                }
+                if (!lastRealResult) return null; 
+                if (t1 === t2) return lastRealResult;
+                else {
+                    if (state.betStep === 0 || state.betStep === 1) return getOpposite(lastRealResult);
+                    else return lastRealResult;
+                }
+            },
+            BIG_BALLS_YIN: (history) => {
+                if (history.length === 0) return 'Banker';
+                let last = history[history.length - 1];
+                if (last.result === 'Tie') {
+                    const nonTie = [...history].reverse().find(h => h.result !== 'Tie');
+                    if (!nonTie) return null;
+                    last = nonTie;
+                }
+                return last.result === 'Banker' ? 'Player' : 'Banker';
+            },
+            FALCOR_YANG: (history) => {
+                if (history.length === 0) return 'Banker';
+                let last = history[history.length - 1];
+                if (last.result === 'Tie') {
+                    const nonTie = [...history].reverse().find(h => h.result !== 'Tie');
+                    if (!nonTie) return null;
+                    last = nonTie;
+                }
+                return last.result;
+            },
+            HK_LADY_TWIST: (history) => {
+                if (history.length < 4) return null;
+                const cleanHistory = history.filter(h => h.result !== 'Tie').map(h => h.result);
+                if (cleanHistory.length < 4) return null; 
+                const baseSet = cleanHistory.slice(0, 4); 
+                const currentIndex = cleanHistory.length; 
+                const playIndex = currentIndex - 4; 
+                if (playIndex < 0) return null;
+                const blockPos = playIndex % 4; 
+                if (blockPos === 3) return null;
+                if (blockPos === 0 || blockPos === 1) return null;
+                const currentBlockStart = currentIndex - 2;
+                const hand1 = cleanHistory[currentBlockStart];     
+                const hand2 = cleanHistory[currentBlockStart + 1]; 
+                const base1 = baseSet[0];
+                const base2 = baseSet[1];
+                const base3 = baseSet[2]; 
+                const isMatch1 = hand1 === base1;
+                const isMatch2 = hand2 === base2;
+                const getOpposite = (res) => res === 'Banker' ? 'Player' : 'Banker';
+                if (isMatch1 && isMatch2) return getOpposite(base3);
+                else if (!isMatch1 && !isMatch2) return base3;
+                return null;
+            },
+            SMILE_STRATEGY: (history) => {
+                if (history.length === 0) return null;
+                const last = history[history.length - 1];
+                if (last.result === 'Tie') return null; 
+                if (history.length === 1) return last.result;
+                const secondLast = history.length >= 2 ? history[history.length - 2] : null;
+                if (secondLast && secondLast.result === 'Tie') return null; 
+                if (!secondLast) return last.result;
+                if (last.result === secondLast.result) return last.result;
+                else return last.result === 'Banker' ? 'Player' : 'Banker';
+            },
+            TOURNAMENT_CONTRA: (history) => {
+                if (history.length === 0) return 'Player'; 
+                const last = history[history.length - 1];
+                if (last.result === 'Tie') return null;
+                let crowdPick = last.result;
+                return crowdPick === 'Banker' ? 'Player' : 'Banker';
+            },
+            FLETCHER_STRATEGY: (history) => {
+                if (history.length === 0) return 'Banker'; 
+                const last = history[history.length - 1];
+                if (last.result === 'Tie') return null;
+                const cleanHistory = history.filter(h => h.result !== 'Tie').map(h => h.result);
+                if (cleanHistory.length >= 4) {
+                    const h = cleanHistory.slice(-4);
+                    const isChop = (h[3]!==h[2] && h[2]!==h[1] && h[1]!==h[0]);
+                    if (isChop) return null; 
+                }
+                return last.result; 
+            },
+            STACKING_STRATEGY: (history) => {
+                if (history.length === 0) return 'Banker';
+                const last = history[history.length - 1];
+                if (last.result === 'Tie') return null;
+                return last.result;
+            },
+            NY_STRATEGY: (history) => {
+                if (history.length === 0) return 'Banker';
+                const last = history[history.length - 1];
+                if (last.result === 'Tie') return null;
+                return last.result;
+            },
+            STAIRCASE_STRATEGY: (history) => {
+                if (history.length < 3) return null;
+                const cleanHistory = history.filter(h => h.result !== 'Tie').map(h => h.result);
+                if (cleanHistory.length < 3) return null;
+                let cols = [];
+                let curLen = 1;
+                let prevRes = cleanHistory[0];
+                for (let i = 1; i < cleanHistory.length; i++) {
+                    if (cleanHistory[i] === prevRes) {
+                        curLen++;
+                    } else {
+                        cols.push(curLen);
+                        curLen = 1;
+                        prevRes = cleanHistory[i];
+                    }
+                }
+                if (cols.length < 2) return null; 
+                const lastCompleted = cols[cols.length - 1];
+                const secondLastCompleted = cols[cols.length - 2];
+                const getOpposite = (res) => res === 'Banker' ? 'Player' : 'Banker';
+                if (lastCompleted === secondLastCompleted + 1) {
+                    const target = lastCompleted + 1;
+                    if (curLen < target) return prevRes; 
+                }
+                if (lastCompleted === secondLastCompleted - 1) {
+                    const target = lastCompleted - 1;
+                    if (target > 0) {
+                        if (curLen < target) return prevRes; 
+                        if (curLen === target) return getOpposite(prevRes); 
+                    }
+                }
+                return null; 
+            },
+            KELLY_EDGE: (history) => {
+                if (history.length < 5) return null;
+                const testWindow = Math.min(history.length, 12);
+                const subHistory = history.slice(-testWindow);
+                let bWins = 0;
+                let pWins = 0;
+                let validHands = 0;
+                subHistory.forEach(h => {
+                    if (h.result === 'Banker') { bWins++; validHands++; }
+                    else if (h.result === 'Player') { pWins++; validHands++; }
+                });
+                if (validHands === 0) return null;
+                const bRate = bWins / validHands;
+                const pRate = pWins / validHands;
+                if (bRate > 0.6) return 'Banker';
+                if (pRate > 0.6) return 'Player';
+                return null; 
+            },
+            SHORT_TREND_BLAST: (history) => {
+                if (history.length === 0) return 'Banker';
+                const last = history[history.length - 1];
+                if (last.result === 'Tie') return null;
+                return last.result;
+            }
+        };
+
+        // --- 资金管理 ---
+        const MoneyManagement = {
+            FLAT: (baseUnit) => baseUnit,
+            POSITIVE_1326: (baseUnit, winStreak, lossStreak) => {
+                const seq = [1, 3, 2, 6];
+                if (lossStreak > 0) return baseUnit;
+                const index = Math.min(winStreak, 3);
+                return baseUnit * seq[index];
+            },
+            MARTINGALE_3: (baseUnit, winStreak, lossStreak) => {
+                if (winStreak > 0) return baseUnit;
+                const multiplier = Math.pow(2, Math.min(lossStreak, 3));
+                return baseUnit * multiplier;
+            },
+            GRAND_MARTINGALE: (baseUnit, winStreak, lossStreak) => {
+                if (winStreak > 0) return baseUnit; 
+                if (lossStreak >= 4) return baseUnit; 
+                const multiplier = Math.pow(2, lossStreak + 1) - 1;
+                return baseUnit * multiplier;
+            },
+            TRIDENT_4_STEP: (baseUnit, winStreak, lossStreak) => {
+                if (winStreak > 0) return baseUnit;
+                const seq = [1, 2, 2, 3];
+                if (lossStreak >= 4) return baseUnit; 
+                return baseUnit * seq[lossStreak];
+            },
+            LABOUCHERE: (baseUnit, winStreak, lossStreak, customSeq) => {
+                if (!customSeq || customSeq.length === 0) return baseUnit;
+                let units;
+                if (customSeq.length === 1) {
+                    units = customSeq[0];
+                } else {
+                    units = customSeq[0] + customSeq[customSeq.length - 1];
+                }
+                return units * baseUnit;
+            },
+            OSCARS_GRIND: (baseUnit, winStreak, lossStreak, seq, oscarState) => {
+                if (!oscarState) return baseUnit;
+                return oscarState.currentUnit * baseUnit;
+            },
+            FIBONACCI_RETRACEMENT: (baseUnit, winStreak, lossStreak, seq, oscarState, fibLevel) => {
+                const fib = [1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89];
+                const idx = Math.min(fibLevel || 0, fib.length - 1);
+                return baseUnit * fib[idx];
+            },
+            FLETCHER_ATTACK: (baseUnit, winStreak, lossStreak, seq, oscarState, fibLevel, fletcherState) => {
+                if (!fletcherState) return baseUnit;
+                if (fletcherState.mode === 'RETRENCHMENT') {
+                    return Math.max(1, Math.round(baseUnit * 0.5)); 
+                }
+                if (fletcherState.mode === 'ATTACK') {
+                    const progression = [1, 2, 3, 4];
+                    const idx = Math.min(fletcherState.step, 3);
+                    return baseUnit * progression[idx];
+                }
+                return baseUnit;
+            },
+            STACKING_PROFIT: (baseUnit) => {
+                return baseUnit;
+            },
+            NEW_YORK_212: (baseUnit, winStreak, lossStreak, seq, oscarState, fibLevel, fletcherState, nyState) => {
+                if (!nyState) return baseUnit * 2;
+                let multiplier = 2; 
+                if (nyState.step === 0) multiplier = 2;
+                else if (nyState.step === 1) multiplier = 1;
+                else multiplier = nyState.step; 
+                return baseUnit * multiplier;
+            },
+            DALEMBERT_STAIRCASE: (baseUnit, winStreak, lossStreak, seq, oscarState, fibLevel, fletcherState, nyState, dalembertState) => {
+                if (!dalembertState) return baseUnit;
+                return dalembertState.currentUnit * baseUnit;
+            },
+            KELLY_CRITERION: (baseUnit, winStreak, lossStreak, seq, oscarState, fibLevel, fletcherState, nyState, dalembertState, extraParams) => {
+                const currentBalance = extraParams?.balance || 10000;
+                let p = 0.5;
+                if (winStreak === 0) p = 0.5;
+                else if (winStreak === 1) p = 0.51;
+                else if (winStreak === 2) p = 0.53;
+                else if (winStreak >= 3) p = 0.55;
+                if (lossStreak > 0) p = 0.48; 
+                let f = (2 * p) - 1;
+                if (f <= 0) return baseUnit;
+                f = f * 0.5; 
+                let betAmount = currentBalance * f;
+                betAmount = Math.max(baseUnit, betAmount);
+                betAmount = Math.min(currentBalance * 0.15, betAmount);
+                return Math.round(betAmount);
+            },
+            AGGRESSIVE_1135: (baseUnit, winStreak, lossStreak) => {
+                if (lossStreak > 0) return baseUnit; 
+                if (winStreak === 0) return baseUnit; 
+                if (winStreak === 1) return baseUnit; 
+                if (winStreak === 2) return baseUnit * 3; 
+                if (winStreak === 3) return baseUnit * 5; 
+                return baseUnit; 
+            }
+        };
+
+        const StrategyDefaults = {
+            'WAIT_FOR_2': { mm: 'POSITIVE_1326', name: '1-3-2-6 胜进' },
+            'TREND_FOLLOWER': { mm: 'POSITIVE_1326', name: '1-3-2-6 胜进' },
+            'CHOP_HUNTER': { mm: 'FLAT', name: '平注 (Flat)' },
+            'SPOT_DOT_CHAOS': { mm: 'POSITIVE_1326', name: '1-3-2-6 胜进' },
+            'C2B4_STRATEGY': { mm: 'GRAND_MARTINGALE', name: '大马丁 (1-3-7-15)' },
+            'BIG_BALLS_YIN': { mm: 'TRIDENT_4_STEP', name: '三叉戟 (1-2-2-3)' },
+            'FALCOR_YANG': { mm: 'TRIDENT_4_STEP', name: '三叉戟 (1-2-2-3)' },
+            'HK_LADY_TWIST': { mm: 'MARTINGALE_3', name: '3级马丁' },
+            'SMILE_STRATEGY': { mm: 'OSCARS_GRIND', name: '奥斯卡研磨法' },
+            'TOURNAMENT_CONTRA': { mm: 'FLAT', name: '梭哈/平注' },
+            'FLETCHER_STRATEGY': { mm: 'FLETCHER_ATTACK', name: '弗莱彻战术' },
+            'STACKING_STRATEGY': { mm: 'STACKING_PROFIT', name: '层叠式止盈' },
+            'NY_STRATEGY': { mm: 'NEW_YORK_212', name: '纽约客 2-1-2 系统' },
+            'SMART_AI_AUTO': { mm: 'NEW_YORK_212', name: '双核AI全托管' },
+            'STAIRCASE_STRATEGY': { mm: 'DALEMBERT_STAIRCASE', name: '达朗贝尔/楼梯缆' },
+            'KELLY_EDGE': { mm: 'KELLY_CRITERION', name: '凯利公式 (几何增长)' },
+            'SHORT_TREND_BLAST': { mm: 'AGGRESSIVE_1135', name: '1-1-3-5 胜进爆破' }
+        };
+
+        const App = () => {
+            const [initialBalance, setInitialBalance] = useState(10000);
+            const [balance, setBalance] = useState(10000);
+            const [baseUnit, setBaseUnit] = useState(100);
+            
+            const [history, setHistory] = useState([]);
+            const [deck, setDeck] = useState([]);
+            
+            const [strategy, setStrategy] = useState('SMART_AI_AUTO'); 
+            const [mmMode, setMmMode] = useState('NEW_YORK_212'); 
+            const [manualOverrideMM, setManualOverrideMM] = useState(false);
+
+            // AI State
+            const [activeAIStrategy, setActiveAIStrategy] = useState('NY_STRATEGY'); 
+            const [aiReason, setAiReason] = useState('初始化...');
+            const [activeAIMM, setActiveAIMM] = useState('NEW_YORK_212');
+            const [aiMMReason, setAiMMReason] = useState('平衡起步');
+
+            const [stats, setStats] = useState({ wins: 0, losses: 0, ties: 0, maxDrawdown: 0, highestBalance: 10000 });
+            
+            const [currentBet, setCurrentBet] = useState(100);
+            const [suggestion, setSuggestion] = useState(null);
+            const [autoPlay, setAutoPlay] = useState(false);
+            const [chartData, setChartData] = useState([10000]);
+
+            const [batchSize, setBatchSize] = useState(100);
+            const [isBatchRunning, setIsBatchRunning] = useState(false);
+            const [batchResults, setBatchResults] = useState(null); 
+            const [sessionStopWin, setSessionStopWin] = useState(10); 
+            const [sessionStopLoss, setSessionStopLoss] = useState(10); 
+
+            const winStreak = useRef(0);
+            const lossStreak = useRef(0);
+            const labouchereSeq = useRef([1, 1, 1, 1, 1]); 
+            
+            const oscarState = useRef({ currentUnit: 1, sessionProfit: 0 });
+            const fibLevel = useRef(0);
+            const fletcherState = useRef({ mode: 'NEUTRAL', step: 0 }); 
+            const nyState = useRef({ step: 0 }); 
+            const dalembertState = useRef({ currentUnit: 1 });
+
+            const [runningCount, setRunningCount] = useState(0); 
+            const [pandaCount, setPandaCount] = useState(0);     
+            
+            const [dragon7Stats, setDragon7Stats] = useState({ hits: 0, misses: 0 }); 
+            const [panda8Stats, setPanda8Stats] = useState({ hits: 0, misses: 0 }); 
+
+            const [inputMode, setInputMode] = useState('QUICK'); 
+            const [manualCards, setManualCards] = useState({ player: [], banker: [] });
+
+            const canvasRef = useRef(null);
+            const chartRef = useRef(null);
+
+            const decksRemaining = useMemo(() => Math.max(0.5, deck.length / 52), [deck.length]);
+            
+            const trueCount = useMemo(() => runningCount / decksRemaining, [runningCount, decksRemaining]);
+            const pandaTrueCount = useMemo(() => pandaCount / decksRemaining, [pandaCount, decksRemaining]);
+            
+            const isDragonTrigger = trueCount >= 4;
+            const isPandaTrigger = pandaTrueCount >= 4; 
+
+            // Kelly Calculation for Side Bets
+            const dragonKellyBet = useMemo(() => {
+                if (trueCount < 4) return 0;
+                const p = 0.023 + (trueCount - 4) * 0.005; 
+                let f = p * 1.025 - 0.025;
+                if (f <= 0) return 0;
+                return Math.round(balance * f * 0.5); // Half Kelly
+            }, [trueCount, balance]);
+
+            const [fletcherModeDisplay, setFletcherModeDisplay] = useState('NEUTRAL');
+
+            useEffect(() => {
+                setDeck(generateShoe());
+                setChartData([initialBalance]);
+                setBalance(initialBalance);
+            }, []);
+
+            const handleStrategyChange = (e) => {
+                const newStrat = e.target.value;
+                setStrategy(newStrat);
+                if (newStrat !== 'SMART_AI_AUTO' && !manualOverrideMM && StrategyDefaults[newStrat]) {
+                    setMmMode(StrategyDefaults[newStrat].mm);
+                }
+            };
+
+            useEffect(() => {
+                if (!canvasRef.current) return;
+                const ctx = canvasRef.current.getContext('2d');
+                if (chartRef.current) chartRef.current.destroy();
+
+                chartRef.current = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: chartData.map((_, i) => i),
+                        datasets: [{
+                            label: '资金曲线',
+                            data: chartData,
+                            borderColor: balance >= initialBalance ? '#10b981' : '#ef4444',
+                            backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                            borderWidth: 2,
+                            tension: 0.1,
+                            pointRadius: 0
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: false,
+                        plugins: { legend: { display: false } },
+                        scales: { x: { display: false }, y: { grid: { color: '#334155' } } }
+                    }
+                });
+            }, [chartData, balance, initialBalance]);
+
+            const evaluateContext = () => {
+                if (history.length < 5) return;
+                const candidates = ['NY_STRATEGY', 'CHOP_HUNTER', 'BIG_BALLS_YIN', 'C2B4_STRATEGY', 'FLETCHER_STRATEGY', 'STAIRCASE_STRATEGY', 'KELLY_EDGE', 'SHORT_TREND_BLAST'];
+                let bestScore = -999;
+                let bestStrat = activeAIStrategy;
+                const testWindow = Math.min(history.length, 12);
+                const startIndex = history.length - testWindow;
+
+                candidates.forEach(stratName => {
+                    let score = 0;
+                    for (let i = startIndex; i < history.length; i++) {
+                        const subHistory = history.slice(0, i);
+                        const prediction = Strategies[stratName](subHistory);
+                        const actual = history[i].result;
+                        if (prediction && actual !== 'Tie') {
+                            if (prediction === actual) score += 1; else score -= 1;
+                        }
+                    }
+                    if (score > bestScore) { bestScore = score; bestStrat = stratName; }
+                });
+
+                const profit = balance - initialBalance;
+                const profitPercent = profit / initialBalance;
+                const recentWinRate = (testWindow > 0) ? ((bestScore + testWindow) / 2) / testWindow : 0.5;
+
+                let recommendedMM = 'OSCARS_GRIND'; 
+                let mmReason = '平稳过渡';
+
+                // 风控右脑: 加入 1135 爆破
+                if (recentWinRate > 0.75 && winStreak.current >= 3) {
+                     // 极度优势 -> Kelly
+                     recommendedMM = 'KELLY_CRITERION';
+                     mmReason = '👑 优势巨大: 凯利全开';
+                } else if (recentWinRate > 0.55 && winStreak.current >= 1 && profit > 0) {
+                     // 顺风且有利润 -> 1135 爆破
+                     recommendedMM = 'AGGRESSIVE_1135';
+                     mmReason = '🚀 连胜风口: 1-1-3-5 爆破';
+                } else if (profitPercent < -0.15 || lossStreak.current >= 4) {
+                    recommendedMM = 'FIBONACCI_RETRACEMENT';
+                    mmReason = '⚠️ 触发风控: 斐波那契回血';
+                } else if (profitPercent > 0.20 && winStreak.current >= 2) {
+                    recommendedMM = 'STACKING_PROFIT';
+                    mmReason = '💰 利润丰厚: 层叠止盈';
+                } else if (recentWinRate > 0.6) {
+                    // 常规顺风
+                    recommendedMM = 'POSITIVE_1326';
+                    mmReason = '📈 反击: 1-3-2-6 胜进';
+                } else if (recentWinRate < 0.4) {
+                    recommendedMM = 'NEW_YORK_212';
+                    mmReason = '🛡️ 逆风防御: 2-1-2';
+                }
+
+                if (bestStrat !== activeAIStrategy) {
+                    setActiveAIStrategy(bestStrat);
+                    setAiReason(`切换策略: 近12手胜率最高`);
+                }
+
+                if (recommendedMM !== activeAIMM) {
+                    if (recommendedMM === 'OSCARS_GRIND') oscarState.current = { currentUnit: 1, sessionProfit: 0 };
+                    if (recommendedMM === 'FIBONACCI_RETRACEMENT') fibLevel.current = 0;
+                    if (recommendedMM === 'NEW_YORK_212') nyState.current = { step: 0 };
+                    if (recommendedMM === 'FLETCHER_ATTACK') fletcherState.current = { mode: 'NEUTRAL', step: 0 };
+                    if (recommendedMM === 'DALEMBERT_STAIRCASE') dalembertState.current = { currentUnit: 1 };
+                    
+                    setActiveAIMM(recommendedMM);
+                    setAiMMReason(mmReason);
+                    if (strategy === 'SMART_AI_AUTO') setMmMode(recommendedMM);
+                }
+            };
+
+            useEffect(() => { if (strategy === 'SMART_AI_AUTO') evaluateContext(); }, [history, strategy, balance]);
+
+            useEffect(() => {
+                const actualStrategy = strategy === 'SMART_AI_AUTO' ? activeAIStrategy : strategy;
+                const actualMM = strategy === 'SMART_AI_AUTO' ? activeAIMM : mmMode;
+                const nextMove = Strategies[actualStrategy](history);
+                setSuggestion(nextMove);
+                const extraParams = { balance };
+                const nextBetAmount = MoneyManagement[actualMM](baseUnit, winStreak.current, lossStreak.current, labouchereSeq.current, oscarState.current, fibLevel.current, fletcherState.current, nyState.current, dalembertState.current, extraParams);
+                setCurrentBet(nextBetAmount);
+                setFletcherModeDisplay(fletcherState.current.mode); 
+            }, [history, strategy, activeAIStrategy, activeAIMM, mmMode, baseUnit, fletcherState.current.mode, fletcherState.current.step, nyState.current.step, dalembertState.current.currentUnit]); 
+
+            const processResult = (result, pVal, bVal, usedCards, isDragon7, isPanda8) => {
+                let profit = 0;
+                const actualStrategy = strategy === 'SMART_AI_AUTO' ? activeAIStrategy : strategy;
+                const actualMM = strategy === 'SMART_AI_AUTO' ? activeAIMM : mmMode;
+                let currentTarget = Strategies[actualStrategy](history); 
+                
+                const extraParams = { balance };
+                let betAmount = MoneyManagement[actualMM](baseUnit, winStreak.current, lossStreak.current, labouchereSeq.current, oscarState.current, fibLevel.current, fletcherState.current, nyState.current, dalembertState.current, extraParams);
+
+                let d7Change = 0;
+                let p8Change = 0;
+                usedCards.forEach(card => {
+                    const { d7, p8 } = calculateCardCountValues(card);
+                    d7Change += d7;
+                    p8Change += p8;
+                });
+                setRunningCount(prev => prev + d7Change);
+                setPandaCount(prev => prev + p8Change);
+
+                if (isDragon7) setDragon7Stats(s => ({ ...s, hits: s.hits + 1 }));
+                if (isPanda8) setPanda8Stats(s => ({ ...s, hits: s.hits + 1 }));
+
+                let win = false;
+                if (currentTarget) {
+                    if (result === 'Tie') profit = 0;
+                    else if (result === currentTarget) {
+                        profit = result === 'Banker' ? betAmount * 0.95 : betAmount;
+                        win = true;
+                        winStreak.current += 1;
+                        lossStreak.current = 0;
+                    } else {
+                        profit = -betAmount;
+                        win = false;
+                        lossStreak.current += 1;
+                        winStreak.current = 0;
+                    }
+                } else {
+                    if (actualStrategy === 'C2B4_STRATEGY') { lossStreak.current = 0; winStreak.current = 0; }
+                }
+
+                if (currentTarget && result !== 'Tie') {
+                    if (actualMM === 'NEW_YORK_212') {
+                        const ns = nyState.current;
+                        if (win) {
+                            if (ns.step === 0) ns.step = 1;
+                            else if (ns.step === 1) ns.step = 2;
+                            else ns.step++;
+                        } else { ns.step = 0; }
+                        nyState.current = ns;
+                    }
+                    if (actualMM === 'FLETCHER_ATTACK') {
+                        const fs = fletcherState.current;
+                        if (win) {
+                            if (fs.mode === 'NEUTRAL' || fs.mode === 'RETRENCHMENT') { fs.mode = 'ATTACK'; fs.step = 1; } 
+                            else if (fs.mode === 'ATTACK') { fs.step++; if (fs.step > 3) { fs.mode = 'NEUTRAL'; fs.step = 0; } }
+                        } else {
+                            if (fs.mode === 'ATTACK') {
+                                if (fs.step >= 2) { fs.mode = 'RETRENCHMENT'; } else { fs.mode = 'NEUTRAL'; }
+                                fs.step = 0;
+                            }
+                        }
+                        fletcherState.current = fs;
+                    }
+                    if (actualMM === 'LABOUCHERE') {
+                        const unitsBet = Math.round(betAmount / baseUnit);
+                        if (win) {
+                            if (labouchereSeq.current.length <= 2) { labouchereSeq.current = [1, 1, 1, 1, 1]; } 
+                            else { labouchereSeq.current.shift(); labouchereSeq.current.pop(); }
+                        } else { labouchereSeq.current.push(unitsBet); }
+                    }
+                    if (actualMM === 'OSCARS_GRIND') {
+                        let session = oscarState.current;
+                        if (win) {
+                            session.sessionProfit += session.currentUnit; 
+                            if (session.sessionProfit >= 1) { session.currentUnit = 1; session.sessionProfit = 0; } 
+                            else { if (session.sessionProfit + (session.currentUnit + 1) > 1) session.currentUnit += 1; else session.currentUnit += 1; }
+                        } else { session.sessionProfit -= session.currentUnit; }
+                        oscarState.current = session;
+                    }
+                    if (actualMM === 'FIBONACCI_RETRACEMENT') {
+                        if (win) { fibLevel.current = Math.max(0, fibLevel.current - 2); } else { fibLevel.current += 1; }
+                    }
+                    if (actualMM === 'DALEMBERT_STAIRCASE') {
+                        let dState = dalembertState.current;
+                        if (win) {
+                            if (dState.currentUnit > 1) dState.currentUnit -= 1;
+                        } else {
+                            dState.currentUnit += 1;
+                        }
+                        dalembertState.current = dState;
+                    }
+                }
+                
+                const newBalance = balance + profit;
+                let newStats = { ...stats };
+                
+                if (currentTarget) {
+                    if (result === 'Tie') newStats.ties += 1;
+                    else if (result === currentTarget) newStats.wins += 1;
+                    else newStats.losses += 1;
+                } else {
+                    if (result === 'Tie') newStats.ties += 1;
+                }
+
+                if (newBalance > newStats.highestBalance) {
+                    newStats.highestBalance = newBalance;
+                }
+                const currentDrawdown = newStats.highestBalance - newBalance;
+                if (currentDrawdown > newStats.maxDrawdown) {
+                    newStats.maxDrawdown = currentDrawdown;
+                }
+
+                setBalance(newBalance);
+                setStats(newStats);
+                setChartData(prev => [...prev, newBalance]);
+                setHistory(prev => [...prev, { result, pVal, bVal, isDragon7, isPanda8 }]);
+            };
+
+            const handleSimulateHand = () => {
+                if (deck.length < 6) { setDeck(generateShoe()); setRunningCount(0); setPandaCount(0); return; }
+                const resultObj = playHand(deck);
+                if (!resultObj) return;
+                processResult(resultObj.result, resultObj.pVal, resultObj.bVal, resultObj.usedCards, resultObj.isDragon7, resultObj.isPanda8);
+            };
+
+            // --- 增强批量模拟逻辑 ---
+            const runBatchSimulation = async () => {
+                if (isBatchRunning) return;
+                setIsBatchRunning(true);
+                await new Promise(resolve => setTimeout(resolve, 50));
+
+                let totalShoesWon = 0;
+                let totalShoesLost = 0;
+                let totalShoesTie = 0;
+                
+                let tempBalance = balance;
+                let tempMaxDrawdown = stats.maxDrawdown;
+                let tempHighestBalance = stats.highestBalance;
+                let batchDragonHits = 0;
+                let batchPandaHits = 0;
+
+                const batchStrat = strategy === 'SMART_AI_AUTO' ? 'NY_STRATEGY' : strategy;
+                const batchMM = strategy === 'SMART_AI_AUTO' ? 'NEW_YORK_212' : mmMode;
+
+                for (let i = 0; i < batchSize; i++) {
+                    let b_deck = generateShoe();
+                    let b_history = [];
+                    // Reset MM
+                    let b_winStreak = 0;
+                    let b_lossStreak = 0;
+                    let b_nyState = { step: 0 };
+                    let b_dalembertState = { currentUnit: 1 };
+                    
+                    let shoeStopWin = baseUnit * sessionStopWin;
+                    let shoeStopLoss = baseUnit * sessionStopLoss;
+                    let currentShoeProfit = 0;
+
+                    while (b_deck.length > 10) {
+                        if (currentShoeProfit >= shoeStopWin || currentShoeProfit <= -shoeStopLoss) break;
+
+                        const pHand = [b_deck.pop(), b_deck.pop()];
+                        const bHand = [b_deck.pop(), b_deck.pop()];
+                        let pVal = calculateHandValue(pHand);
+                        let bVal = calculateHandValue(bHand);
+                        if (pVal < 8 && bVal < 8) {
+                            if (pVal <= 5) {
+                                const pThird = b_deck.pop();
+                                pHand.push(pThird);
+                                pVal = calculateHandValue(pHand);
+                                let bankerDraws = false;
+                                if (bVal <= 2) bankerDraws = true;
+                                else if (bVal === 3 && pThird !== 8) bankerDraws = true;
+                                else if (bVal === 4 && [2,3,4,5,6,7].includes(pThird)) bankerDraws = true;
+                                else if (bVal === 5 && [4,5,6,7].includes(pThird)) bankerDraws = true;
+                                else if (bVal === 6 && [6,7].includes(pThird)) bankerDraws = true;
+                                if (bankerDraws) { bHand.push(b_deck.pop()); bVal = calculateHandValue(bHand); }
+                            } else if (bVal <= 5) { bHand.push(b_deck.pop()); bVal = calculateHandValue(bHand); }
+                        }
+                        
+                        let result = '';
+                        if (pVal > bVal) result = 'Player';
+                        else if (bVal > pVal) result = 'Banker';
+                        else result = 'Tie';
+
+                        // Count side bets
+                        if (result === 'Banker' && bVal === 7 && bHand.length === 3) batchDragonHits++;
+                        if (result === 'Player' && pVal === 8 && pHand.length === 3) batchPandaHits++;
+
+                        const target = Strategies[batchStrat](b_history);
+                        let betAmt = baseUnit; 
+                        
+                        // MM for Batch (Simplified params)
+                        if (batchMM === 'AGGRESSIVE_1135') {
+                            // 1-1-3-5 Logic
+                             if (b_lossStreak > 0) betAmt = baseUnit;
+                             else {
+                                 if (b_winStreak === 0) betAmt = baseUnit;
+                                 else if (b_winStreak === 1) betAmt = baseUnit;
+                                 else if (b_winStreak === 2) betAmt = baseUnit * 3;
+                                 else if (b_winStreak === 3) betAmt = baseUnit * 5;
+                                 else betAmt = baseUnit; // Reset
+                             }
+                        } else if (batchMM === 'KELLY_CRITERION') {
+                             let p = 0.5;
+                             if (b_winStreak === 1) p = 0.51;
+                             else if (b_winStreak === 2) p = 0.53;
+                             else if (b_winStreak >= 3) p = 0.55;
+                             let f = (2 * p) - 1;
+                             if (f <= 0) betAmt = baseUnit;
+                             else {
+                                 betAmt = tempBalance * f * 0.5; // Half Kelly
+                                 betAmt = Math.max(baseUnit, Math.min(tempBalance * 0.15, betAmt));
+                             }
+                        } else if (batchMM === 'NEW_YORK_212') {
+                             if (b_nyState.step === 0) betAmt = baseUnit * 2;
+                             else if (b_nyState.step === 1) betAmt = baseUnit * 1;
+                             else betAmt = baseUnit * b_nyState.step;
+                        } else if (batchMM === 'DALEMBERT_STAIRCASE') {
+                             betAmt = b_dalembertState.currentUnit * baseUnit;
+                        } else if (batchMM === 'MARTINGALE_3') {
+                             betAmt = baseUnit * Math.pow(2, Math.min(b_lossStreak, 3));
+                        }
+
+                        let profit = 0;
+                        let win = false;
+                        if (target) {
+                            if (result === 'Tie') profit = 0;
+                            else if (result === target) {
+                                profit = result === 'Banker' ? betAmt * 0.95 : betAmt;
+                                win = true;
+                                b_winStreak++;
+                                b_lossStreak = 0;
+                            } else {
+                                profit = -betAmt;
+                                win = false;
+                                b_lossStreak++;
+                                b_winStreak = 0;
+                            }
+                        }
+
+                        if (target && result !== 'Tie') {
+                            if (batchMM === 'NEW_YORK_212') {
+                                if (win) {
+                                    if (b_nyState.step === 0) b_nyState.step = 1;
+                                    else if (b_nyState.step === 1) b_nyState.step = 2;
+                                    else b_nyState.step++;
+                                } else { b_nyState.step = 0; }
+                            }
+                            if (batchMM === 'DALEMBERT_STAIRCASE') {
+                                if (win) { if (b_dalembertState.currentUnit > 1) b_dalembertState.currentUnit--; }
+                                else { b_dalembertState.currentUnit++; }
+                            }
+                        }
+
+                        currentShoeProfit += profit;
+                        tempBalance += profit;
+                        
+                        if (tempBalance > tempHighestBalance) tempHighestBalance = tempBalance;
+                        const dd = tempHighestBalance - tempBalance;
+                        if (dd > tempMaxDrawdown) tempMaxDrawdown = dd;
+
+                        b_history.push({ result });
+                    }
+
+                    if (currentShoeProfit > 0) totalShoesWon++;
+                    else if (currentShoeProfit < 0) totalShoesLost++;
+                    else totalShoesTie++;
+                }
+
+                setBatchResults({
+                    totalShoes: batchSize,
+                    won: totalShoesWon,
+                    lost: totalShoesLost,
+                    tie: totalShoesTie,
+                    finalBalance: tempBalance,
+                    maxDrawdown: tempMaxDrawdown,
+                    dragonHits: batchDragonHits,
+                    pandaHits: batchPandaHits
+                });
+                
+                setBalance(tempBalance);
+                setStats(prev => ({ ...prev, maxDrawdown: tempMaxDrawdown, highestBalance: tempHighestBalance }));
+                setIsBatchRunning(false);
+            };
+
+            const handleManualQuickRecord = (manualResult) => { processResult(manualResult, '-', '-', [], false, false); };
+            const handleCardInput = (who, value) => { setManualCards(prev => ({ ...prev, [who]: [...prev[who], value] })); };
+            const clearCardInput = () => { setManualCards({ player: [], banker: [] }); };
+            const submitManualCards = () => {
+                const { player, banker } = manualCards;
+                if (player.length < 2 || banker.length < 2) { alert('请至少为双方录入2张牌'); return; }
+                const pVal = calculateHandValue(player);
+                const bVal = calculateHandValue(banker);
+                let result = '';
+                if (pVal > bVal) result = 'Player';
+                else if (bVal > pVal) result = 'Banker';
+                else result = 'Tie';
+                const isDragon7 = (result === 'Banker' && bVal === 7 && banker.length === 3);
+                const isPanda8 = (result === 'Player' && pVal === 8 && player.length === 3);
+                const usedCards = [...player, ...banker];
+                processResult(result, pVal, bVal, usedCards, isDragon7, isPanda8);
+                clearCardInput();
+            };
+            const resetGame = () => {
+                setDeck(generateShoe());
+                setHistory([]);
+                setBalance(initialBalance);
+                setChartData([initialBalance]);
+                setStats({ wins: 0, losses: 0, ties: 0, maxDrawdown: 0, highestBalance: initialBalance });
+                winStreak.current = 0;
+                lossStreak.current = 0;
+                labouchereSeq.current = [1, 1, 1, 1, 1];
+                setRunningCount(0);
+                setPandaCount(0);
+                setDragon7Stats({ hits: 0, misses: 0 });
+                setPanda8Stats({ hits: 0, misses: 0 });
+                setAutoPlay(false);
+                clearCardInput();
+                oscarState.current = { currentUnit: 1, sessionProfit: 0 };
+                fibLevel.current = 0;
+                fletcherState.current = { mode: 'NEUTRAL', step: 0 };
+                nyState.current = { step: 0 };
+                dalembertState.current = { currentUnit: 1 };
+                setActiveAIStrategy('NY_STRATEGY');
+                setActiveAIMM('NEW_YORK_212');
+                setAiReason('初始化...');
+                setAiMMReason('平衡起步');
+                setBatchResults(null);
+            };
+            const handleBalanceChange = (e) => {
+                const val = Number(e.target.value);
+                setInitialBalance(val);
+                setBalance(val);
+                setChartData([val]);
+            };
+
+            useEffect(() => { let interval; if (autoPlay) { interval = setInterval(() => { if (deck.length > 10) handleSimulateHand(); else setAutoPlay(false); }, 20); } return () => clearInterval(interval); }, [autoPlay, history, deck]); 
+
+            return (
+                <div className="min-h-screen p-4 md:p-8 flex flex-col md:flex-row gap-6 max-w-7xl mx-auto">
+                    
+                    <div className="w-full md:w-1/3 space-y-4">
+                        {/* Alert Banner */}
+                        {(isDragonTrigger || isPandaTrigger) && (
+                            <div className="bg-gradient-to-r from-red-600 via-yellow-500 to-blue-600 text-white font-black text-center py-3 rounded-xl animate-bounce shadow-2xl border-2 border-white relative z-50">
+                                <div className="text-xl">🔥 边注高能预警 🔥</div>
+                                <div className="flex justify-center gap-4 mt-1">
+                                    {isDragonTrigger && <span className="bg-red-800 px-2 rounded">下注龙七!</span>}
+                                    {isPandaTrigger && <span className="bg-blue-800 px-2 rounded">下注熊猫八!</span>}
+                                </div>
+                                <div className="text-xs font-normal mt-1 opacity-90">建议下注: ${(baseUnit * 0.5).toFixed(0)} - ${(baseUnit).toFixed(0)}</div>
+                            </div>
+                        )}
+
+                        {/* AI & Dragon Panels */}
+                        <div className="space-y-2">
+                            {/* AI Control Panel */}
+                            {strategy === 'SMART_AI_AUTO' && (
+                                <div className="ai-active p-4 rounded-xl shadow-lg relative bg-slate-900 overflow-hidden border border-indigo-500/50">
+                                    <div className="absolute inset-0 bg-gradient-to-br from-indigo-500/10 to-purple-500/10 animate-pulse"></div>
+                                    <div className="relative z-10">
+                                        <div className="flex justify-between items-center mb-3">
+                                            <h2 className="text-sm font-bold text-indigo-300 flex items-center gap-2">
+                                                <span className="w-2 h-2 rounded-full bg-green-400 animate-ping"></span>
+                                                双核 AI 智能引擎
+                                            </h2>
+                                            <span className="text-[10px] bg-indigo-900/80 px-2 py-1 rounded text-indigo-200 border border-indigo-700">AUTO-PILOT</span>
+                                        </div>
+                                        
+                                        <div className="space-y-2">
+                                            <div className="flex items-center gap-2">
+                                                <div className="w-16 text-[10px] text-gray-400 text-right">策略左脑</div>
+                                                <div className="flex-1 bg-black/40 p-2 rounded border border-gray-700 flex justify-between items-center">
+                                                    <span className="text-white text-xs font-bold truncate max-w-[120px]">
+                                                        {activeAIStrategy.replace('_STRATEGY', '').replace('_', ' ')}
+                                                    </span>
+                                                    <span className="text-[9px] text-gray-400 truncate max-w-[100px]">{aiReason}</span>
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <div className="w-16 text-[10px] text-gray-400 text-right">风控右脑</div>
+                                                <div className="flex-1 bg-black/40 p-2 rounded border border-gray-700 flex justify-between items-center">
+                                                    <span className="text-yellow-400 text-xs font-bold truncate max-w-[120px]">
+                                                        {activeAIMM.replace('_', ' ').substring(0, 12)}...
+                                                    </span>
+                                                    <span className="text-[9px] text-yellow-200/70 truncate max-w-[100px]">{aiMMReason}</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="flex gap-2">
+                                <div className={`flex-1 p-3 rounded-xl border-2 shadow-xl transition-all duration-300 ${isDragonTrigger ? 'dragon-alert bg-red-900/40 border-red-500' : 'bg-gray-800 border-gray-700'}`}>
+                                    <div className="text-center mb-1">
+                                        <h2 className="text-sm font-bold text-white">🐉 Dragon 7</h2>
+                                    </div>
+                                    <div className="text-center">
+                                        <div className={`text-sm font-mono font-black ${trueCount >= 4 ? 'text-yellow-400' : 'text-gray-300'}`}>
+                                            TC: {trueCount.toFixed(1)}
+                                        </div>
+                                    </div>
+                                    {isDragonTrigger ? (
+                                        <div className="text-red-200 font-bold text-[10px] animate-pulse text-center bg-red-900/50 rounded mt-1">
+                                            Kelly: ${dragonKellyBet}
+                                        </div>
+                                    ) : <div className="text-[10px] text-gray-500 text-center mt-1">Hits: {dragon7Stats.hits}</div>}
+                                </div>
+
+                                <div className={`flex-1 p-3 rounded-xl border-2 shadow-xl transition-all duration-300 ${isPandaTrigger ? 'panda-alert bg-blue-900/40 border-blue-500' : 'bg-gray-800 border-gray-700'}`}>
+                                    <div className="text-center mb-1">
+                                        <h2 className="text-sm font-bold text-white">🐼 Panda 8</h2>
+                                    </div>
+                                    <div className="text-center">
+                                        <div className={`text-sm font-mono font-black ${pandaTrueCount >= 4 ? 'text-blue-300' : 'text-gray-300'}`}>
+                                            TC: {pandaTrueCount.toFixed(1)}
+                                        </div>
+                                    </div>
+                                    {isPandaTrigger ? (
+                                        <div className="text-blue-200 font-bold text-[10px] animate-pulse text-center bg-blue-900/50 rounded mt-1">
+                                            BET!
+                                        </div>
+                                    ) : <div className="text-[10px] text-gray-500 text-center mt-1">Hits: {panda8Stats.hits}</div>}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="bg-slate-800 p-6 rounded-xl border border-slate-700 shadow-lg">
+                            <h1 className="text-xl font-bold text-yellow-500 mb-2">Baccarat Master AI</h1>
+                            <p className="text-slate-400 text-xs mb-4">全自动智能托管终端</p>
+                            
+                            <div className="grid grid-cols-2 gap-4 mb-4">
+                                <div className="bg-slate-900 p-3 rounded-lg border border-slate-700">
+                                    <label className="text-xs text-slate-500 block mb-1">初始本金</label>
+                                    <input type="number" value={initialBalance} onChange={handleBalanceChange} className="w-full bg-transparent text-xl font-mono font-bold text-white focus:outline-none border-b border-slate-600 focus:border-yellow-500 transition" />
+                                </div>
+                                <div className="bg-slate-900 p-3 rounded-lg border border-slate-700">
+                                    <label className="text-xs text-slate-500 block mb-1">当前净收</label>
+                                    <div className={`text-xl font-mono font-bold ${balance - initialBalance >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                                        {balance - initialBalance > 0 ? '+' : ''}{(balance - initialBalance).toFixed(0)}
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <div className="space-y-4 bg-slate-700/30 p-4 rounded-lg">
+                                {/* Fletcher Indicator */}
+                                {(mmMode === 'FLETCHER_ATTACK' || (strategy === 'SMART_AI_AUTO' && activeAIMM === 'FLETCHER_ATTACK')) && (
+                                    <div className={`p-3 rounded mb-2 text-sm font-bold flex justify-between items-center ${
+                                        fletcherState.current.mode === 'ATTACK' ? 'mode-attack text-white' : 
+                                        fletcherState.current.mode === 'RETRENCHMENT' ? 'mode-retrench text-white' : 
+                                        'mode-neutral text-gray-300'
+                                    }`}>
+                                        <span>
+                                            {fletcherState.current.mode === 'ATTACK' ? '⚔️ 进攻模式' :
+                                             fletcherState.current.mode === 'RETRENCHMENT' ? '🛡️ 撤退模式' :
+                                             '👁️ 侦察模式'}
+                                        </span>
+                                        {fletcherState.current.mode === 'ATTACK' && <span className="bg-black/30 px-2 rounded text-xs">Level {fletcherState.current.step + 1}/4</span>}
+                                    </div>
+                                )}
+
+                                <div>
+                                    <label className="block text-xs text-slate-400 mb-1">策略模式</label>
+                                    <select value={strategy} onChange={handleStrategyChange} className="w-full bg-slate-700 border border-slate-600 rounded p-2 text-sm text-white focus:outline-none focus:border-yellow-500 font-bold">
+                                        <option value="SMART_AI_AUTO">🤖 双核AI自动托管 (策略+资金)</option>
+                                        <option disabled>──────────</option>
+                                        <option value="NY_STRATEGY">🗽 纽约稳健顺势</option>
+                                        <option value="SHORT_TREND_BLAST">🚀 1-1-3-5 胜进爆破</option>
+                                        <option value="STACKING_STRATEGY">🌟 极速顺势</option>
+                                        <option value="FLETCHER_STRATEGY">🎖️ 弗莱彻顺势/避险</option>
+                                        <option value="SMILE_STRATEGY">😊 微笑心法</option>
+                                        <option value="HK_LADY_TWIST">💄 香港淑女版</option>
+                                        <option value="C2B4_STRATEGY">🔥 C2B4</option>
+                                        <option value="BIG_BALLS_YIN">🌗 Big Balls (阴)</option>
+                                        <option value="FALCOR_YANG">🌞 Falcor (阳)</option>
+                                        <option value="SPOT_DOT_CHAOS">Spot Dot</option>
+                                        <option value="WAIT_FOR_2">稳健二珠路</option>
+                                        <option value="TREND_FOLLOWER">激进追龙</option>
+                                        <option value="TOURNAMENT_CONTRA">🏆 锦标赛末局</option>
+                                        <option value="STAIRCASE_STRATEGY">🪜 楼梯缆线上战术</option>
+                                        <option value="KELLY_EDGE">🎯 凯利优势捕手</option>
+                                    </select>
+                                </div>
+                                
+                                <div>
+                                    <div className="flex justify-between items-center mb-1">
+                                        <label className="text-xs text-slate-400">资金管理 (当前执行)</label>
+                                        <label className="text-[10px] text-slate-500 flex items-center gap-1 cursor-pointer">
+                                            <input type="checkbox" checked={manualOverrideMM} onChange={(e) => setManualOverrideMM(e.target.checked)} /> 手动锁定
+                                        </label>
+                                    </div>
+                                    <select value={strategy === 'SMART_AI_AUTO' ? activeAIMM : mmMode} onChange={(e) => { setMmMode(e.target.value); setManualOverrideMM(true); }} disabled={!manualOverrideMM && strategy === 'SMART_AI_AUTO'} className={`w-full border rounded p-2 text-sm text-white focus:outline-none transition ${(!manualOverrideMM && strategy === 'SMART_AI_AUTO') ? 'bg-slate-800/50 border-slate-700 text-yellow-400 cursor-not-allowed font-bold' : 'bg-slate-700 border-slate-600 focus:border-yellow-500'}`}>
+                                        <option value="NEW_YORK_212">🗽 纽约客 2-1-2</option>
+                                        <option value="AGGRESSIVE_1135">🚀 1-1-3-5 胜进爆破</option>
+                                        <option value="FLETCHER_ATTACK">🎖️ 弗莱彻战术</option>
+                                        <option value="STACKING_PROFIT">🔒 层叠式止盈</option>
+                                        <option value="OSCARS_GRIND">🗿 奥斯卡研磨法</option>
+                                        <option value="FIBONACCI_RETRACEMENT">🌀 斐波那契回撤</option>
+                                        <option value="LABOUCHERE">📝 拉布谢尔</option>
+                                        <option value="GRAND_MARTINGALE">大马丁</option>
+                                        <option value="TRIDENT_4_STEP">🔱 三叉戟</option>
+                                        <option value="POSITIVE_1326">1-3-2-6 胜进</option>
+                                        <option value="FLAT">平注</option>
+                                        <option value="MARTINGALE_3">3级倍投</option>
+                                        <option value="DALEMBERT_STAIRCASE">🪜 达朗贝尔/楼梯缆</option>
+                                        <option value="KELLY_CRITERION">👑 凯利公式 (几何增长)</option>
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs text-slate-400 mb-1">基码</label>
+                                    <div className="flex items-center gap-2">
+                                        <button onClick={() => setBaseUnit(Math.max(10, baseUnit - 10))} className="px-2 bg-slate-600 rounded text-white">-</button>
+                                        <input type="number" value={baseUnit} onChange={(e) => setBaseUnit(Number(e.target.value))} className="w-full bg-slate-700 border border-slate-600 rounded p-2 text-sm text-center text-white" />
+                                        <button onClick={() => setBaseUnit(baseUnit + 10)} className="px-2 bg-slate-600 rounded text-white">+</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <hr className="border-slate-700 my-6" />
+
+                            <div className="space-y-4">
+                                <div className={`flex justify-between items-center bg-slate-900 p-4 rounded border border-slate-700 ${suggestion ? 'pulse-suggestion border-yellow-500/50' : ''}`}>
+                                    <span className="text-sm text-slate-300">系统建议:</span>
+                                    {suggestion ? (
+                                        <div className="text-right">
+                                            <div className={`font-bold text-lg ${suggestion === 'Banker' ? 'text-red-500' : 'text-blue-500'}`}>
+                                                {suggestion === 'Banker' ? '🔴 押庄' : '🔵 押闲'}
+                                            </div>
+                                            <div className="text-yellow-400 font-mono font-bold text-xl">
+                                                ${currentBet.toFixed(0)}
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <span className="text-gray-500 font-bold px-3 py-1">✋ 观望 (Wait)</span>
+                                    )}
+                                </div>
+
+                                {/* Manual Input Area */}
+                                <div className="space-y-2">
+                                    <div className="flex justify-between items-end mb-1">
+                                        <div className="text-xs text-slate-400 uppercase font-bold tracking-wider">手动录入</div>
+                                        <div className="flex gap-2 text-[10px]">
+                                            <button onClick={() => setInputMode('QUICK')} className={`px-2 py-1 rounded ${inputMode === 'QUICK' ? 'bg-yellow-600 text-white' : 'bg-slate-700 text-slate-400'}`}>快捷</button>
+                                            <button onClick={() => setInputMode('DETAILED')} className={`px-2 py-1 rounded ${inputMode === 'DETAILED' ? 'bg-yellow-600 text-white' : 'bg-slate-700 text-slate-400'}`}>算牌(D)</button>
+                                        </div>
+                                    </div>
+
+                                    {inputMode === 'QUICK' ? (
+                                        <>
+                                            <div className="text-[10px] text-orange-400 mb-1 text-center bg-orange-900/30 py-1 rounded">⚠️ 快捷模式不包含牌面数据，龙7/熊猫8无法算牌</div>
+                                            <div className="grid grid-cols-3 gap-2">
+                                                <button onClick={() => handleManualQuickRecord('Player')} disabled={autoPlay} 
+                                                    className="bg-blue-600 hover:bg-blue-500 text-white py-3 rounded font-bold shadow-lg border-b-4 border-blue-800 active:translate-y-1 transition-all disabled:opacity-50 disabled:border-0">
+                                                    闲赢
+                                                </button>
+                                                <button onClick={() => handleManualQuickRecord('Banker')} disabled={autoPlay} 
+                                                    className="bg-red-600 hover:bg-red-500 text-white py-3 rounded font-bold shadow-lg border-b-4 border-red-800 active:translate-y-1 transition-all disabled:opacity-50 disabled:border-0">
+                                                    庄赢
+                                                </button>
+                                                <button onClick={() => handleManualQuickRecord('Tie')} disabled={autoPlay} 
+                                                    className="bg-green-600 hover:bg-green-500 text-white py-3 rounded font-bold shadow-lg border-b-4 border-green-800 active:translate-y-1 transition-all disabled:opacity-50 disabled:border-0">
+                                                    和
+                                                </button>
+                                            </div>
+                                        </>
+                                    ) : (
+                                        <div className="bg-slate-900 p-3 rounded border border-slate-700">
+                                            <div className="flex justify-between mb-2 text-xs">
+                                                <div className="text-blue-400">闲: {manualCards.player.map(c => c === 0 ? 'K' : c).join(', ')}</div>
+                                                <div className="text-red-400">庄: {manualCards.banker.map(c => c === 0 ? 'K' : c).join(', ')}</div>
+                                            </div>
+                                            
+                                            <div className="grid grid-cols-5 gap-1 mb-2">
+                                                {[1,2,3,4,5,6,7,8,9,0].map(n => (
+                                                    <button key={n} onClick={() => {
+                                                        if (manualCards.player.length < 2) handleCardInput('player', n);
+                                                        else if (manualCards.banker.length < 2) handleCardInput('banker', n);
+                                                        else if (manualCards.player.length === 2 && manualCards.banker.length === 2) {
+                                                            if (manualCards.player.length < 3) handleCardInput('player', n);
+                                                            else if (manualCards.banker.length < 3) handleCardInput('banker', n);
+                                                        }
+                                                        else if (manualCards.banker.length < 3) handleCardInput('banker', n);
+                                                    }} className="bg-slate-700 text-white py-2 rounded text-xs font-mono font-bold hover:bg-slate-600 card-btn">
+                                                        {n === 0 ? '10/JQK' : n === 1 ? 'A' : n}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                            <div className="flex gap-2">
+                                                <button onClick={clearCardInput} className="bg-gray-600 px-3 py-1 rounded text-xs text-white">清空</button>
+                                                <button onClick={submitManualCards} className="flex-1 bg-yellow-600 hover:bg-yellow-500 text-white py-1 rounded text-sm font-bold">
+                                                    确认并录入
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                                
+                                <div className="pt-2 border-t border-slate-700 mt-2">
+                                    <div className="text-xs text-slate-500 mb-2">模拟测试</div>
+                                    <div className="flex gap-2">
+                                        <button onClick={handleSimulateHand} disabled={autoPlay || isBatchRunning} className="flex-1 bg-slate-700 hover:bg-slate-600 py-2 rounded text-sm text-slate-200 disabled:opacity-50">
+                                            随机一手
+                                        </button>
+                                        <button onClick={() => setAutoPlay(!autoPlay)} className={`flex-1 py-2 rounded text-sm font-bold transition ${autoPlay ? 'bg-red-900 text-red-200 animate-pulse' : 'bg-slate-700 text-slate-200'} disabled:opacity-50`} disabled={isBatchRunning}>
+                                            {autoPlay ? '停止' : '自动整靴'}
+                                        </button>
+                                        <button onClick={resetGame} className="flex-1 bg-slate-800 border border-slate-600 hover:bg-slate-700 py-2 rounded text-sm text-slate-400 disabled:opacity-50" disabled={isBatchRunning}>
+                                            重置
+                                        </button>
+                                    </div>
+                                    
+                                    {/* Batch Sim Controls */}
+                                    <div className="mt-4 bg-slate-900/50 p-2 rounded border border-slate-700">
+                                        <div className="text-xs text-gray-400 mb-1 font-bold">批量模拟设置 (靴数 & 止盈止损)</div>
+                                        <div className="flex gap-2 items-center mb-2">
+                                            <input type="number" value={batchSize} onChange={e => setBatchSize(Number(e.target.value))} className="bg-slate-800 w-16 text-center text-xs p-1 rounded border border-slate-600 text-white" placeholder="靴数" />
+                                            <span className="text-[10px] text-gray-500">靴</span>
+                                            <div className="h-4 w-px bg-gray-700 mx-1"></div>
+                                            <span className="text-[10px] text-green-500">赢:</span>
+                                            <input type="number" value={sessionStopWin} onChange={e => setSessionStopWin(Number(e.target.value))} className="bg-slate-800 w-12 text-center text-xs p-1 rounded border border-slate-600 text-white" />
+                                            <span className="text-[10px] text-red-500">损:</span>
+                                            <input type="number" value={sessionStopLoss} onChange={e => setSessionStopLoss(Number(e.target.value))} className="bg-slate-800 w-12 text-center text-xs p-1 rounded border border-slate-600 text-white" />
+                                        </div>
+                                        <button onClick={runBatchSimulation} disabled={autoPlay || isBatchRunning} className={`w-full py-1.5 rounded text-xs font-bold transition ${isBatchRunning ? 'bg-gray-600 cursor-wait' : 'bg-purple-600 hover:bg-purple-500 text-white'}`}>
+                                            {isBatchRunning ? '模拟中...' : '⚡ 开始极速模拟'}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 text-xs space-y-2">
+                            <h3 className="font-bold text-slate-300">数据统计</h3>
+                            
+                            {batchResults && (
+                                <div className="mb-4 bg-purple-900/30 p-2 rounded border border-purple-500/30">
+                                    <div className="text-purple-300 font-bold mb-1">批量模拟结果 ({batchResults.totalShoes} 靴)</div>
+                                    <div className="grid grid-cols-3 gap-1 text-center">
+                                        <div className="bg-black/20 rounded p-1">
+                                            <div className="text-[9px] text-gray-400">赢靴</div>
+                                            <div className="text-green-400 font-bold">{batchResults.won}</div>
+                                        </div>
+                                        <div className="bg-black/20 rounded p-1">
+                                            <div className="text-[9px] text-gray-400">输靴</div>
+                                            <div className="text-red-400 font-bold">{batchResults.lost}</div>
+                                        </div>
+                                        <div className="bg-black/20 rounded p-1">
+                                            <div className="text-[9px] text-gray-400">靴胜率</div>
+                                            <div className="text-yellow-400 font-bold">{((batchResults.won / batchResults.totalShoes) * 100).toFixed(1)}%</div>
+                                        </div>
+                                    </div>
+                                    <div className="mt-1 flex justify-between px-2 text-[10px] text-gray-400">
+                                        <span>D7: {batchResults.dragonHits} / P8: {batchResults.pandaHits}</span>
+                                    </div>
+                                    <div className="mt-1 flex justify-between px-2 text-[10px] text-gray-400 border-t border-purple-500/20 pt-1">
+                                        <span>最终余额: <span className="text-white font-mono">${batchResults.finalBalance.toFixed(0)}</span></span>
+                                        <span>最大回撤: <span className="text-red-400 font-mono">-${batchResults.maxDrawdown.toFixed(0)}</span></span>
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="grid grid-cols-2 gap-2">
+                                <div>手数: <span className="text-white">{history.length}</span></div>
+                                <div>手胜率: <span className="text-white">{history.length > 0 && (stats.wins + stats.losses) > 0 ? ((stats.wins / (stats.wins + stats.losses)) * 100).toFixed(1) + '%' : '-'}</span></div>
+                                <div>最大回撤: <span className="text-red-400">-${stats.maxDrawdown.toFixed(0)}</span></div>
+                            </div>
+                            <div className="h-24 mt-4 relative">
+                                <canvas ref={canvasRef}></canvas>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="w-full md:w-2/3 space-y-6">
+                        <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 flex items-center justify-between">
+                            <div className="text-slate-400 text-sm">余额: <span className="text-white font-mono text-lg">${balance.toFixed(0)}</span></div>
+                            {history.length > 0 && (
+                                <div className={`px-4 py-1 rounded font-bold ${history[history.length-1].result === 'Banker' ? 'bg-red-600' : history[history.length-1].result === 'Player' ? 'bg-blue-600' : 'bg-green-600'}`}>
+                                    最新: {history[history.length-1].result === 'Banker' ? '庄' : history[history.length-1].result === 'Player' ? '闲' : '和'} 
+                                    <span className="opacity-70 ml-2 text-xs">
+                                        (P:{history[history.length-1].pVal} / B:{history[history.length-1].bVal})
+                                        {history[history.length-1].isDragon7 && <span className="ml-2 text-yellow-300 font-black animate-pulse">DRAGON 7!</span>}
+                                        {history[history.length-1].isPanda8 && <span className="ml-2 text-blue-300 font-black animate-pulse">PANDA 8!</span>}
+                                    </span>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="bg-white p-4 rounded-xl shadow-inner overflow-x-auto">
+                            <h3 className="text-gray-900 font-bold text-sm mb-2 flex justify-between">
+                                <span>珠盘路 (Bead Plate)</span>
+                                <span className="text-xs font-normal text-gray-500">红色=庄, 蓝色=闲, 绿色=和</span>
+                            </h3>
+                            <div className="min-w-[600px]">
+                                <div className="grid grid-rows-6 grid-flow-col gap-1 auto-cols-[30px]" style={{height: '200px'}}>
+                                    {history.map((h, i) => (
+                                        <div key={i} className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shadow-sm border relative
+                                            ${h.result === 'Banker' ? 'bg-red-500 border-red-700 text-white' : 
+                                              h.result === 'Player' ? 'bg-blue-500 border-blue-700 text-white' : 
+                                              'bg-green-500 border-green-700 text-white'}`}>
+                                            {h.result[0]}
+                                            {h.isDragon7 && <div className="absolute -top-1 -right-1 w-2 h-2 bg-yellow-400 rounded-full animate-ping"></div>}
+                                            {h.isPanda8 && <div className="absolute -bottom-1 -left-1 w-2 h-2 bg-blue-300 rounded-full animate-ping"></div>}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="bg-white p-4 rounded-xl shadow-inner overflow-x-auto">
+                             <h3 className="text-gray-900 font-bold text-sm mb-2">大路 (Big Road Preview)</h3>
+                             <div className="flex gap-1 overflow-x-auto h-[120px] items-start pb-2">
+                                {(() => {
+                                    const columns = [];
+                                    if (history.length === 0) return <div className="text-gray-400 text-xs italic p-2">等待开局...</div>;
+                                    let currentCol = [];
+                                    let lastType = history[0].result;
+                                    if(lastType === 'Tie') lastType = null;
+                                    history.forEach((h) => {
+                                        if (h.result === 'Tie') return; 
+                                        if (h.result !== lastType && lastType !== null) {
+                                            columns.push({ type: lastType, count: currentCol.length });
+                                            currentCol = [h];
+                                            lastType = h.result;
+                                        } else {
+                                            currentCol.push(h);
+                                            if(lastType === null) lastType = h.result;
+                                        }
+                                    });
+                                    if(currentCol.length > 0) columns.push({ type: lastType, count: currentCol.length });
+                                    return columns.map((col, i) => (
+                                        <div key={i} className="flex flex-col gap-1 w-6">
+                                            {Array.from({length: col.count}).map((_, j) => (
+                                                <div key={j} className={`w-5 h-5 rounded-full border-2 bg-transparent
+                                                    ${col.type === 'Banker' ? 'border-red-500' : 'border-blue-500'}`}>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    ));
+                                })()}
+                             </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
